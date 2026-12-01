@@ -51,10 +51,20 @@ def main() -> None:
 
     run("git", "clone", "--depth=1", f"--branch=v{version}",
         "--recurse-submodules", "--shallow-submodules", UPSTREAM, str(source))
-    libdatachannel = source / "deps" / "libdatachannel"
-    run("git", "apply", "../patch-libdatachannel-32bit-builds.patch", cwd=libdatachannel)
-    # 让 libdatachannel 能用 VS 2026 编译
-    run("git", "apply", str(Path(__file__).with_name("patch-libdatachannel-vs2026.patch").resolve()), cwd=libdatachannel)
+    jamfile = source / "deps" / "libdatachannel" / "Jamfile"
+    # 上游 Jamfile 写死 VS 2022 与 msbuild，32-bit 补丁又硬编码 Win32/x64，直接改写原文件
+    text = jamfile.read_text(encoding="utf-8")
+    for pattern, replacement, expected in (
+        (r'cmake -G "Visual Studio [^"]+"', "cmake -A ARM64", 2),
+        (r"msbuild usrsctplib\.sln /property:Configuration=\$\(VARIANT\)",
+         "cmake --build . --config $(VARIANT) --target usrsctp", 1),
+        (r"msbuild libjuice\.sln /property:Configuration=\$\(VARIANT\)",
+         "cmake --build . --config $(VARIANT) --target juice-static", 1),
+    ):
+        text, count = re.subn(pattern, replacement, text)
+        if count != expected:
+            raise RuntimeError(f"Jamfile rewrite failed: {pattern!r} matched {count}, expected {expected}")
+    jamfile.write_text(text, encoding="utf-8", newline="\n")
 
     run("vcpkg", "install", "--triplet=arm64-windows-static", cwd=source / "tools")
     shutil.rmtree(OPENSSL_FOLDER, ignore_errors=True)
